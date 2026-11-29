@@ -9,6 +9,7 @@ import (
 
 	amqp "github.com/rabbitmq/amqp091-go"
 	"tiketku/pkg/events"
+	"tiketku/pkg/metrics"
 )
 
 // Publisher sends persistent messages on a confirm-mode channel and waits for the broker ack,
@@ -39,7 +40,14 @@ func (p *Publisher) Publish(ctx context.Context, routingKey string, env events.E
 }
 
 // PublishRaw publishes msg as-is (used for retry, DLQ and replay routing via the default exchange).
-func (p *Publisher) PublishRaw(ctx context.Context, exchange, key string, msg amqp.Publishing) error {
+func (p *Publisher) PublishRaw(ctx context.Context, exchange, key string, msg amqp.Publishing) (err error) {
+	defer func() {
+		result := "ok"
+		if err != nil {
+			result = "error"
+		}
+		metrics.Published.WithLabelValues(key, result).Inc()
+	}()
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.ch == nil || p.ch.IsClosed() {

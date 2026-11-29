@@ -4,7 +4,7 @@ FROM golang:1.26-alpine AS build
 WORKDIR /src
 COPY . .
 RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
-    for s in gateway auth event order payment notification; do \
+    for s in gateway auth event order payment notification analytics; do \
       CGO_ENABLED=0 go build -p 4 -trimpath -ldflags="-s -w" -o /out/$s ./$s/cmd/server || exit 1; \
     done && \
     CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/replay-dlq ./pkg/cmd/replay-dlq

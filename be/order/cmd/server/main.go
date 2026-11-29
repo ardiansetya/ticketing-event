@@ -37,6 +37,10 @@ func main() {
 		log.Error("database", "err", err)
 		os.Exit(1)
 	}
+	if sqlDB, err := gdb.DB(); err == nil {
+		sqlDB.SetMaxOpenConns(cfg.DBMaxConns)
+		sqlDB.SetMaxIdleConns(cfg.DBMaxConns)
+	}
 	rdb := redis.NewClient(&redis.Options{Addr: cfg.RedisAddr})
 	defer rdb.Close()
 	conn, err := broker.Dial(ctx, cfg.AMQPURL, log)

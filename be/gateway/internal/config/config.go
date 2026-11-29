@@ -14,7 +14,8 @@ type Config struct {
 	AuthURL    string `envconfig:"AUTH_URL" required:"true"`
 	EventURL   string `envconfig:"EVENT_URL" required:"true"`
 	OrderURL   string `envconfig:"ORDER_URL" required:"true"`
-	PaymentURL string `envconfig:"PAYMENT_URL" required:"true"`
+	PaymentURL   string `envconfig:"PAYMENT_URL" required:"true"`
+	AnalyticsURL string `envconfig:"ANALYTICS_URL" required:"true"`
 	CORSOrigin string `envconfig:"CORS_ORIGIN" default:"http://localhost:3000"`
 	// FR-GW-2: requests per second per user on POST /orders.
 	OrderRateLimit int `envconfig:"ORDER_RATE_LIMIT" default:"10"`

@@ -41,11 +41,12 @@ func main() {
 	}
 	defer conn.Close()
 
+	pub := broker.NewPublisher(conn)
 	svc := service.NewNotificationService(repository.NewNotificationRepository(gdb),
-		client.New(cfg.AuthURL, cfg.EventURL), cfg.SMTPAddr, cfg.MailFrom, log)
+		client.New(cfg.AuthURL, cfg.EventURL), pub, cfg.SMTPAddr, cfg.MailFrom, log)
 	var wg sync.WaitGroup
 	wg.Go(func() {
-		broker.NewConsumer(conn, broker.NewPublisher(conn), log).Run(ctx, consumer.OrderPaidQueue(cfg.RetryDelays), consumer.OrderPaid(svc))
+		broker.NewConsumer(conn, pub, log).Run(ctx, consumer.OrderPaidQueue(cfg.RetryDelays), consumer.OrderPaid(svc))
 	})
 
 	if err := httpx.Run(ctx, log, cfg.Addr, httpx.New(log)); err != nil { // /healthz only

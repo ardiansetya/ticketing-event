@@ -20,7 +20,7 @@ Dev accounts (seeded by the backend): `pembeli@tiketku.test` and `organizer@tike
 | `/checkout/[orderId]` | buyer | live status over SSE, payment countdown, pay success / simulate failure |
 | `/orders` | buyer | order history |
 | `/login`, `/register` | all | email + password, role picked at register |
-| `/organizer/dashboard` | organizer | create event, sales per event (stats need the analytics service, P1) |
+| `/organizer/dashboard` | organizer | create event, live sales per event (analytics service, polled every 5s) |
 
 ## Gateway contract
 
@@ -29,7 +29,7 @@ The PRD leaves these shapes open; `be/gateway` implements them:
 - `POST /auth/login|register|refresh` return `{ access_token, refresh_token, user: { id, email, role } }`.
 - `GET /events` returns `{ items, page, limit, total }`.
 - `GET /stream/orders/{id}` reads the JWT from the `Authorization` header; each SSE `data:` is the full order JSON.
-- `GET /organizer/stats/{eventId}` returns `{ event_id, sold, revenue, orders: { PENDING, RESERVED, PAID, EXPIRED, FAILED } }` (501 until analytics exists).
+- `GET /organizer/stats/{eventId}` returns `{ event_id, sold, revenue, orders: { PENDING, RESERVED, PAID, EXPIRED, FAILED }, emails_sent }`.
 - Errors use `{ "error": { "code", "message" } }`.
 
 `make smoke` (or `node scripts/smoke.mjs http://localhost:8080`) checks that contract end to end: idempotency, SSE to PAID,

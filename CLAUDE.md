@@ -3,13 +3,19 @@
 Ticketing app built to learn RabbitMQ. Spec: `docs/PRD.md` (source of truth; update it before changing event names or payloads).
 
 - `fe/`: Next.js 15, talks only to the gateway (`NEXT_PUBLIC_API_URL`, default `http://localhost:8080/api`).
-- `be/`: Go workspace (`go.work`): `pkg` (shared) + `gateway auth event order payment notification`.
-- `deploy/docker-compose.yml`: postgres 17, redis 7, rabbitmq 4, mailpit, and the Go services (one image, `be/Dockerfile`).
+- `be/`: Go workspace (`go.work`): `pkg` (shared) + `gateway auth event order payment notification analytics`.
+- `deploy/docker-compose.yml`: postgres 17, redis 7, rabbitmq 4, mailpit, prometheus, grafana, and the Go services (one image, `be/Dockerfile`).
+- `loadtest/k6/war.js`: 2,000 buyers vs 500 seats.
 
 ## Commands
 
-`make up | down | reset | test | lint | migrate | smoke | replay-dlq QUEUE=<queue>`. Without `make`, run the
-compose and go commands from the Makefile directly. Frontend: `cd fe && pnpm dev`.
+`make up | down | reset | test | test-unit | cover | lint | migrate | smoke | loadtest | replay-dlq QUEUE=<queue>`.
+Without `make`, run the compose and go commands from the Makefile directly. Frontend: `cd fe && pnpm dev`.
+
+URLs: app `:3000`, gateway `:8080`, RabbitMQ UI `:15672` (tiketku/tiketku), Mailpit `:8025`, Prometheus `:9090`, Grafana `:3001` (dashboard "TiketKu").
+
+Tests: integration tests use `pkg/testkit` (testcontainers: Postgres, Redis, RabbitMQ, Mailpit) and skip with `-short`
+or without Docker. Write new service tests against real containers, not mocks of GORM/amqp.
 
 ## Rules for AI (from the PRD)
 
@@ -35,4 +41,14 @@ compose and go commands from the Makefile directly. Frontend: `cd fe && pnpm dev
 - **SSE**: the gateway's exclusive `gateway.sse.<id>` queue binds `order.*`; on each event (and every 15 s heartbeat) it refetches the order from the order service and sends the full order JSON.
 - **Migrations run on service start** (embedded). `make migrate` restarts the services. Dev seed data: `auth` and `event` migration `000002_seed_dev`.
 - **Payment** stores `simulate_fail` so a payment interrupted by a restart finishes the same way on startup; it publishes without an outbox (order service ignores a duplicate result because the order is no longer RESERVED).
-- **Not built yet**: analytics service (`/api/organizer/stats/*` returns 501), Prometheus `/metrics` + Grafana, k6 load test (Phase 7), testcontainers integration tests and the 70% coverage target.
+- **Analytics** keeps a per-order projection (`order_facts`, latest status wins, terminal never overwritten) and aggregates with GROUP BY at read time, so out-of-order delivery cannot skew totals. It also counts `notification.sent` (published by notification, best effort).
+- **Order service caches events** (price never changes: there is no event update API). Redis stock is seeded from a fresh `GET /events/{id}`. Its DB pool is `DB_MAX_CONNS` (60 in compose); postgres `max_connections=250`.
+- **Not built**: Phase 8 bonus (Kafka/NATS transport, VPS deploy with Caddy).
+
+## Load test results (k6, this laptop: 20 cores, Docker VM 8 GB, k6 inside the same VM)
+
+- Correctness, every run: exactly 500 of 2,000 orders accepted, 1,500 `STOCK_NOT_ENOUGH`, 0 unexpected, `remaining=0`, analytics counts 500. 0 oversell.
+- Server-side p95 `POST /orders` (Prometheus histograms): gateway ~45 ms, order service ~25 ms (accepted orders ~150 ms).
+- Client-side p95 from k6: 191-342 ms on warm runs, up to 1.1 s right after a restart (cold pools). The gap is connection setup
+  and scheduling with 2,000 VUs sharing the VM with 14 containers (k6 p95 connect ~400 ms). Run k6 from another machine
+  for a clean client-side number.

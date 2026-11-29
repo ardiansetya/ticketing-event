@@ -21,6 +21,7 @@ const (
 	OrderCancelled   = "order.cancelled"
 	PaymentSucceeded = "payment.succeeded"
 	PaymentFailed    = "payment.failed"
+	NotificationSent = "notification.sent" // data: OrderData of the ticket that was emailed
 )
 
 type Envelope struct {

@@ -25,9 +25,9 @@ func NewStockStore(rdb *redis.Client) *StockStore { return &StockStore{rdb: rdb}
 
 func stockKey(eventID string) string { return "stock:" + eventID }
 
-// Reserve takes qty seats. The first reservation for an event seeds the counter from `initial`
+// Reserve takes qty seats. The first reservation for an event seeds the counter from seed()
 // (the event service's remaining). shortcut: re-seeding after a Redis data loss trusts that number, which lags in-flight orders; keep AOF on.
-func (s *StockStore) Reserve(ctx context.Context, eventID string, qty, initial int) error {
+func (s *StockStore) Reserve(ctx context.Context, eventID string, qty int, seed func(context.Context) (int, error)) error {
 	key := stockKey(eventID)
 	for range 2 {
 		res, err := reserveScript.Run(ctx, s.rdb, []string{key}, qty).Int()
@@ -36,6 +36,10 @@ func (s *StockStore) Reserve(ctx context.Context, eventID string, qty, initial i
 		}
 		switch res {
 		case -2:
+			initial, err := seed(ctx)
+			if err != nil {
+				return fmt.Errorf("seed stock: %w", err)
+			}
 			if err := s.rdb.SetNX(ctx, key, initial, 0).Err(); err != nil {
 				return fmt.Errorf("seed stock: %w", err)
 			}

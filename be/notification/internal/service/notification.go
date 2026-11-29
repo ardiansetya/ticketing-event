@@ -11,6 +11,7 @@ import (
 	"github.com/skip2/go-qrcode"
 	"tiketku/notification/internal/client"
 	"tiketku/notification/internal/repository"
+	"tiketku/pkg/broker"
 	"tiketku/pkg/events"
 )
 
@@ -21,13 +22,14 @@ var wib = time.FixedZone("WIB", 7*60*60)
 type NotificationService struct {
 	repo     *repository.NotificationRepository
 	lookup   *client.Client
+	pub      *broker.Publisher
 	smtpAddr string
 	from     string
 	log      *slog.Logger
 }
 
-func NewNotificationService(repo *repository.NotificationRepository, lookup *client.Client, smtpAddr, from string, log *slog.Logger) *NotificationService {
-	return &NotificationService{repo: repo, lookup: lookup, smtpAddr: smtpAddr, from: from, log: log}
+func NewNotificationService(repo *repository.NotificationRepository, lookup *client.Client, pub *broker.Publisher, smtpAddr, from string, log *slog.Logger) *NotificationService {
+	return &NotificationService{repo: repo, lookup: lookup, pub: pub, smtpAddr: smtpAddr, from: from, log: log}
 }
 
 // HandleOrderPaid emails the e-ticket. The duplicate check runs before the send because email
@@ -48,7 +50,19 @@ func (s *NotificationService) HandleOrderPaid(ctx context.Context, env events.En
 		return err
 	}
 	s.log.InfoContext(ctx, "e-ticket sent", "order_id", data.OrderID)
-	return s.repo.RecordSent(ctx, env.EventID, ConsumerOrderPaid, data.OrderID)
+	if err := s.repo.RecordSent(ctx, env.EventID, ConsumerOrderPaid, data.OrderID); err != nil {
+		return err
+	}
+	// notification.sent only feeds analytics (P1): a lost one undercounts emails, so log instead of retrying
+	// (a retry would be skipped as already handled anyway).
+	sent, err := events.New(events.NotificationSent, env.CorrelationID, data)
+	if err == nil {
+		err = s.pub.Publish(ctx, events.NotificationSent, sent)
+	}
+	if err != nil {
+		s.log.WarnContext(ctx, "publish notification.sent", "order_id", data.OrderID, "err", err)
+	}
+	return nil
 }
 
 func (s *NotificationService) send(ctx context.Context, d events.OrderData) error {

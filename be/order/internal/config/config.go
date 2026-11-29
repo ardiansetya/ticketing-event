@@ -17,6 +17,9 @@ type Config struct {
 	// it requires deleting that queue (RabbitMQ refuses to redeclare a queue with different args).
 	OrderTTL      time.Duration `envconfig:"ORDER_TTL" default:"10m"`
 	RelayInterval time.Duration `envconfig:"RELAY_INTERVAL" default:"200ms"`
+	// Every POST /orders touches the DB (idempotency lookup, then the order + outbox insert), so the
+	// pool size caps war-time throughput. Keep the sum over services under postgres max_connections.
+	DBMaxConns int `envconfig:"DB_MAX_CONNS" default:"20"`
 }
 
 func Load() (Config, error) {

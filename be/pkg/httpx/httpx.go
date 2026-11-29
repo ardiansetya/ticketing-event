@@ -7,11 +7,14 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
+	"github.com/prometheus/client_golang/prometheus/promhttp"
 	"tiketku/pkg/logger"
+	"tiketku/pkg/metrics"
 )
 
 // Identity headers. Only the gateway sets them (after verifying the JWT) and it strips any the client sent.
@@ -22,7 +25,7 @@ const (
 	HeaderUserEmail = "X-User-Email"
 )
 
-// New returns gin.New() with request ID, access log, recovery, and GET /healthz.
+// New returns gin.New() with request ID, access log + latency metric, recovery, GET /healthz and GET /metrics.
 func New(log *slog.Logger) *gin.Engine {
 	r := gin.New()
 	r.Use(requestID(), accessLog(log), gin.CustomRecovery(func(c *gin.Context, err any) {
@@ -30,6 +33,7 @@ func New(log *slog.Logger) *gin.Engine {
 		Fail(c, http.StatusInternalServerError, "INTERNAL", "Terjadi kesalahan di server")
 	}))
 	r.GET("/healthz", func(c *gin.Context) { c.JSON(http.StatusOK, gin.H{"status": "ok"}) })
+	r.GET("/metrics", gin.WrapH(promhttp.Handler()))
 	return r
 }
 
@@ -50,12 +54,18 @@ func accessLog(log *slog.Logger) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		start := time.Now()
 		c.Next()
-		if c.Request.URL.Path == "/healthz" {
+		if c.Request.URL.Path == "/healthz" || c.Request.URL.Path == "/metrics" {
 			return
 		}
+		elapsed := time.Since(start)
+		route := c.FullPath() // the template, e.g. /orders/:id, keeps label cardinality bounded
+		if route == "" {
+			route = "unmatched"
+		}
+		metrics.HTTPDuration.WithLabelValues(c.Request.Method, route, strconv.Itoa(c.Writer.Status())).Observe(elapsed.Seconds())
 		log.InfoContext(c.Request.Context(), "http",
 			"method", c.Request.Method, "path", c.Request.URL.Path, "status", c.Writer.Status(),
-			"duration_ms", time.Since(start).Milliseconds())
+			"duration_ms", elapsed.Milliseconds())
 	}
 }
 

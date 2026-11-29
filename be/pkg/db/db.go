@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	stdlog "log"
+	"os"
 	"strings"
 	"time"
 
@@ -37,12 +39,23 @@ func Open(dsn string, migrations fs.FS) (*gorm.DB, error) {
 	}
 
 	gdb, err := gorm.Open(postgres.Open(dsn), &gorm.Config{
-		Logger:  gormlogger.Default.LogMode(gormlogger.Warn),
+		// Not-found is an expected outcome (mapped to 404s), not a warning.
+		Logger: gormlogger.New(stdlog.New(os.Stdout, "", stdlog.LstdFlags), gormlogger.Config{
+			SlowThreshold: 200 * time.Millisecond, LogLevel: gormlogger.Warn, IgnoreRecordNotFoundError: true,
+		}),
 		NowFunc: func() time.Time { return time.Now().UTC() },
 	})
 	if err != nil {
 		return nil, fmt.Errorf("gorm open: %w", err)
 	}
+	sqlDB, err := gdb.DB()
+	if err != nil {
+		return nil, fmt.Errorf("gorm pool: %w", err)
+	}
+	// Bounded pool: 7 services x 20 stays under postgres max_connections (200 in compose) during a ticket war.
+	sqlDB.SetMaxOpenConns(20)
+	sqlDB.SetMaxIdleConns(20)
+	sqlDB.SetConnMaxIdleTime(5 * time.Minute)
 	return gdb, nil
 }
 

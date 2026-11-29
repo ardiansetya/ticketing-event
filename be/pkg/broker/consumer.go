@@ -12,6 +12,7 @@ import (
 	amqp "github.com/rabbitmq/amqp091-go"
 	"tiketku/pkg/events"
 	"tiketku/pkg/logger"
+	"tiketku/pkg/metrics"
 )
 
 const (
@@ -91,6 +92,12 @@ func (cs *Consumer) handle(ctx context.Context, q Queue, h Handler, d amqp.Deliv
 	hctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), handlerTimeout)
 	defer cancel()
 
+	// Exclusive queues have per-instance names; one label keeps metric cardinality fixed.
+	label := q.Name
+	if q.Exclusive {
+		label = "exclusive"
+	}
+	start := time.Now()
 	var env events.Envelope
 	err := json.Unmarshal(d.Body, &env)
 	if err == nil {
@@ -99,8 +106,10 @@ func (cs *Consumer) handle(ctx context.Context, q Queue, h Handler, d amqp.Deliv
 	} else {
 		err = fmt.Errorf("malformed envelope: %w", err)
 	}
+	metrics.HandlerDuration.WithLabelValues(label).Observe(time.Since(start).Seconds())
 	if err == nil {
 		_ = d.Ack(false)
+		metrics.Consumed.WithLabelValues(label, "ack").Inc()
 		return
 	}
 
@@ -108,6 +117,7 @@ func (cs *Consumer) handle(ctx context.Context, q Queue, h Handler, d amqp.Deliv
 	cs.log.WarnContext(hctx, "handler failed", "queue", q.Name, "event_type", env.EventType, "event_id", env.EventID, "attempt", attempt, "err", err)
 	if len(q.RetryDelays) == 0 {
 		_ = d.Ack(false) // no retry topology (e.g. SSE fan-in): drop
+		metrics.Consumed.WithLabelValues(label, "dropped").Inc()
 		return
 	}
 
@@ -125,13 +135,17 @@ func (cs *Consumer) handle(ctx context.Context, q Queue, h Handler, d amqp.Deliv
 	if perr := cs.pub.PublishRaw(hctx, "", dest, msg); perr != nil {
 		cs.log.ErrorContext(hctx, "retry publish failed, requeueing", "queue", q.Name, "err", perr)
 		_ = d.Nack(false, true) // keep the message rather than lose it
+		metrics.Consumed.WithLabelValues(label, "requeued").Inc()
 		return
 	}
 	// The copy now lives in the retry queue or DLQ; drop the original.
 	_ = d.Nack(false, false)
 	if dest == DLQName(q.Name) {
+		metrics.Consumed.WithLabelValues(label, "dlq").Inc()
 		cs.log.ErrorContext(hctx, "moved to dlq", "queue", q.Name, "event_id", env.EventID)
+		return
 	}
+	metrics.Consumed.WithLabelValues(label, "retry").Inc()
 }
 
 // NextDestination picks where a message that failed for the (attempt+1)th time goes:

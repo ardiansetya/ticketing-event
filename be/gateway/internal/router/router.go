@@ -38,10 +38,7 @@ func New(cfg config.Config, log *slog.Logger, rdb *redis.Client, stream *control
 	api.POST("/payments", buyer, paymentSvc)
 	api.GET("/stream/orders/:id", buyer, stream.Orders)
 
-	// shortcut: analytics service (P1) not built yet; the dashboard shows "-" for these numbers until it is.
-	api.GET("/organizer/stats/:id", organizer, func(c *gin.Context) {
-		httpx.Fail(c, http.StatusNotImplemented, "NOT_IMPLEMENTED", "Statistik penjualan belum tersedia")
-	})
+	api.GET("/organizer/stats/:id", organizer, controller.Proxy(cfg.AnalyticsURL, log))
 
 	r.NoRoute(func(c *gin.Context) { httpx.Fail(c, http.StatusNotFound, "NOT_FOUND", "Endpoint tidak ditemukan") })
 	return r

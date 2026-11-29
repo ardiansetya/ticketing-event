@@ -16,7 +16,10 @@ func Proxy(target string, log *slog.Logger) gin.HandlerFunc {
 	if err != nil {
 		panic("invalid upstream url " + target)
 	}
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.MaxIdleConnsPerHost = 256 // default 2 forces a new upstream connection per request under load
 	rp := &httputil.ReverseProxy{
+		Transport: transport,
 		Rewrite: func(pr *httputil.ProxyRequest) {
 			pr.SetURL(u)
 			pr.Out.URL.Path = strings.TrimPrefix(pr.In.URL.Path, "/api")
