@@ -1,0 +1,63 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend:
+    name: Backend (vet + unit + integration)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: be
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: be/pkg/go.mod
+          cache-dependency-path: be/**/go.sum
+      - name: Vet
+        run: go vet ./pkg/... ./gateway/... ./auth/... ./event/... ./order/... ./payment/... ./notification/... ./analytics/...
+      # Integration tests start Postgres, Redis, RabbitMQ and Mailpit with testcontainers (Docker is on the runner).
+      - name: Test
+        run: go test -p 2 ./pkg/... ./gateway/... ./auth/... ./event/... ./order/... ./payment/... ./notification/... ./analytics/...
+      - name: Domain coverage
+        run: |
+          go test -p 2 -coverprofile=cover.out ./pkg/broker/ ./order/internal/model/ ./gateway/internal/service/ ./gateway/internal/router/ \
+            ./order/internal/service/ ./event/internal/service/ ./auth/internal/service/ ./payment/internal/service/ \
+            ./notification/internal/service/ ./analytics/internal/service/
+          go tool cover -func=cover.out | tail -1 | tee -a "$GITHUB_STEP_SUMMARY"
+
+  docker:
+    name: Backend image builds
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build be
+
+  frontend:
+    name: Frontend (lint + typecheck + build)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: fe
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: fe/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm lint
+      - run: npx tsc --noEmit
+      - run: pnpm build

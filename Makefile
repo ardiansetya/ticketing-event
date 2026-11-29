@@ -38,6 +38,7 @@ smoke: ## end-to-end contract check against the running gateway (expiry case nee
 
 loadtest: ## war tiket: 2,000 buyers vs 500 seats (k6 runs inside the compose network)
 	docker run --rm --network tiketku_default -v "$(CURDIR)/loadtest/k6:/scripts" \
+		-e BUYERS -e QUOTA \
 		-e BASE_URL=http://gateway:8080/api grafana/k6:latest run /scripts/war.js
 
 logs:

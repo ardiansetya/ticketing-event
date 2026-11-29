@@ -10,6 +10,7 @@ Ticketing app built to learn RabbitMQ. Spec: `docs/PRD.md` (source of truth; upd
 ## Commands
 
 `make up | down | reset | test | test-unit | cover | lint | migrate | smoke | loadtest | replay-dlq QUEUE=<queue>`.
+Compose needs `.env` (copy `.env.example`, set `JWT_SECRET` and `GRAFANA_ADMIN_PASSWORD`); the Makefile passes it with `--env-file`.
 Without `make`, run the compose and go commands from the Makefile directly. Frontend: `cd fe && pnpm dev`.
 
 URLs: app `:3000`, gateway `:8080`, RabbitMQ UI `:15672` (tiketku/tiketku), Mailpit `:8025`, Prometheus `:9090`, Grafana `:3001` (dashboard "TiketKu").
@@ -42,7 +43,11 @@ or without Docker. Write new service tests against real containers, not mocks of
 - **Migrations run on service start** (embedded). `make migrate` restarts the services. Dev seed data: `auth` and `event` migration `000002_seed_dev`.
 - **Payment** stores `simulate_fail` so a payment interrupted by a restart finishes the same way on startup; it publishes without an outbox (order service ignores a duplicate result because the order is no longer RESERVED).
 - **Analytics** keeps a per-order projection (`order_facts`, latest status wins, terminal never overwritten) and aggregates with GROUP BY at read time, so out-of-order delivery cannot skew totals. It also counts `notification.sent` (published by notification, best effort).
-- **Order service caches events** (price never changes: there is no event update API). Redis stock is seeded from a fresh `GET /events/{id}`. Its DB pool is `DB_MAX_CONNS` (60 in compose); postgres `max_connections=250`.
+- **Redis counts SOLD seats** (`sold:<event>`), and the Lua script compares against the quota passed in. An organizer changing the quota therefore needs no Redis update. The order service caches events for 5 s, so price/quota edits and deletes reach new orders within that window. The counter is seeded from a fresh `GET /events/{id}` (quota - remaining). Order's DB pool is `DB_MAX_CONNS` (60 in compose); postgres `max_connections=250`.
+- **Event edit/delete** (`PUT`/`DELETE /api/events/{id}`, owner only): quota may shrink only down to the seats already taken (DB CHECK); delete only while nothing is sold. Both checks use the async `remaining` mirror, so an order reserved milliseconds earlier can slip past (documented `shortcut:` in the event repository).
+- **Auth**: the refresh token is an httpOnly, Secure, SameSite=Strict cookie scoped to `/api/auth`, never in a JSON body or localStorage; the frontend keeps the access token in memory only. Refresh tokens are stored (`auth.refresh_tokens`) and rotated; replaying a revoked one revokes all of that user's sessions, except within `REFRESH_REUSE_GRACE` (30 s) of a rotation (two tabs refreshing at once). `POST /api/auth/logout` revokes.
+- **Ops hardening**: `/metrics` is served on an internal port `:9091` (not published); `JWT_SECRET` (≥ 32 chars) and `GRAFANA_ADMIN_PASSWORD` are required; Grafana anonymous users are Viewers; infra ports bind to 127.0.0.1. HTTPS is left to the deploy (Phase 8).
+- **CI** (`.github/workflows/ci.yml`): vet, unit + integration tests (testcontainers on the runner), domain coverage, backend image build, frontend lint + typecheck + build.
 - **Not built**: Phase 8 bonus (Kafka/NATS transport, VPS deploy with Caddy).
 
 ## Load test results (k6, this laptop: 20 cores, Docker VM 8 GB, k6 inside the same VM)
