@@ -22,12 +22,12 @@ func TestBrokerIntegration(t *testing.T) {
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
 		q := broker.Queue{Name: "it.ok", Bindings: []string{"it.ok"}}
+		declare(t, conn, q) // queue AND binding exist before publishing, or the message is unroutable
 		got := make(chan events.Envelope, 1)
 		var wg sync.WaitGroup
 		wg.Go(func() {
 			cons.Run(ctx, q, func(_ context.Context, e events.Envelope) error { got <- e; return nil })
 		})
-		waitForQueue(t, conn, q.Name)
 
 		env, _ := events.New("it.ok", "corr-1", events.OrderData{OrderID: "o1", Qty: 2})
 		if err := pub.Publish(context.Background(), "it.ok", env); err != nil {
@@ -51,12 +51,12 @@ func TestBrokerIntegration(t *testing.T) {
 		defer cancel()
 		q := broker.Queue{Name: "it.fail", Bindings: []string{"it.fail"},
 			RetryDelays: []time.Duration{50 * time.Millisecond, 100 * time.Millisecond, 150 * time.Millisecond}}
+		declare(t, conn, q)
 		var calls atomic.Int32
 		go cons.Run(ctx, q, func(context.Context, events.Envelope) error {
 			calls.Add(1)
 			return errors.New("boom")
 		})
-		waitForQueue(t, conn, q.Name)
 
 		env, _ := events.New("it.fail", "corr-2", map[string]string{})
 		if err := pub.Publish(context.Background(), "it.fail", env); err != nil {
@@ -69,8 +69,11 @@ func TestBrokerIntegration(t *testing.T) {
 	})
 }
 
-func waitForQueue(t *testing.T, conn *broker.Conn, name string) {
-	testkit.Eventually(t, 10*time.Second, func() bool { return depth(t, conn, name) >= 0 }, "queue declared "+name)
+func declare(t *testing.T, conn *broker.Conn, q broker.Queue) {
+	t.Helper()
+	if err := broker.DeclareOnce(conn, q); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // depth returns the ready-message count, or -1 if the queue does not exist yet.
