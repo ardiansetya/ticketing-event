@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 	"golang.org/x/crypto/bcrypt"
@@ -23,11 +24,15 @@ var (
 
 type AuthService struct {
 	users  *repository.UserRepository
+	tokens *repository.RefreshTokenRepository
 	secret []byte
+	// reuseGrace lets a just-rotated token refresh again (two tabs refreshing at the same moment)
+	// instead of being treated as stolen.
+	reuseGrace time.Duration
 }
 
-func NewAuthService(users *repository.UserRepository, secret string) *AuthService {
-	return &AuthService{users: users, secret: []byte(secret)}
+func NewAuthService(users *repository.UserRepository, tokens *repository.RefreshTokenRepository, secret string, reuseGrace time.Duration) *AuthService {
+	return &AuthService{users: users, tokens: tokens, secret: []byte(secret), reuseGrace: reuseGrace}
 }
 
 func (s *AuthService) Register(ctx context.Context, req dto.RegisterRequest) (dto.Session, error) {
@@ -42,7 +47,7 @@ func (s *AuthService) Register(ctx context.Context, req dto.RegisterRequest) (dt
 		}
 		return dto.Session{}, err
 	}
-	return s.session(u)
+	return s.session(ctx, u)
 }
 
 func (s *AuthService) Login(ctx context.Context, req dto.LoginRequest) (dto.Session, error) {
@@ -56,13 +61,30 @@ func (s *AuthService) Login(ctx context.Context, req dto.LoginRequest) (dto.Sess
 	if bcrypt.CompareHashAndPassword([]byte(u.PasswordHash), []byte(req.Password)) != nil {
 		return dto.Session{}, ErrInvalidCredentials
 	}
-	return s.session(u)
+	return s.session(ctx, u)
 }
 
-// Refresh issues a new token pair. shortcut: refresh tokens are stateless (no revocation list); store their jti if logout-everywhere is needed.
-func (s *AuthService) Refresh(ctx context.Context, req dto.RefreshRequest) (dto.Session, error) {
-	claims, err := jwtx.Verify(s.secret, jwtx.Refresh, req.RefreshToken)
+// Refresh rotates the refresh token: the presented one is revoked and a new pair is issued.
+// Presenting an already-revoked token means it was copied, so every session of that user is revoked,
+// unless it was rotated within reuseGrace (a concurrent refresh from another tab).
+func (s *AuthService) Refresh(ctx context.Context, refreshToken string) (dto.Session, error) {
+	claims, err := jwtx.Verify(s.secret, jwtx.Refresh, refreshToken)
 	if err != nil {
+		return dto.Session{}, ErrInvalidRefresh
+	}
+	active, err := s.tokens.Rotate(ctx, claims.ID)
+	if err != nil {
+		return dto.Session{}, err
+	}
+	if !active && s.reuseGrace > 0 {
+		if active, err = s.tokens.RotatedWithin(ctx, claims.ID, s.reuseGrace); err != nil {
+			return dto.Session{}, err
+		}
+	}
+	if !active {
+		if err := s.tokens.RevokeAllForUser(ctx, claims.Subject); err != nil {
+			return dto.Session{}, err
+		}
 		return dto.Session{}, ErrInvalidRefresh
 	}
 	u, err := s.users.FindByID(ctx, claims.Subject)
@@ -72,7 +94,17 @@ func (s *AuthService) Refresh(ctx context.Context, req dto.RefreshRequest) (dto.
 	if err != nil {
 		return dto.Session{}, err
 	}
-	return s.session(u)
+	return s.session(ctx, u)
+}
+
+// Logout revokes the presented refresh token. Unknown or invalid tokens are a no-op.
+func (s *AuthService) Logout(ctx context.Context, refreshToken string) error {
+	claims, err := jwtx.Verify(s.secret, jwtx.Refresh, refreshToken)
+	if err != nil {
+		return nil
+	}
+	_, err = s.tokens.Revoke(ctx, claims.ID)
+	return err
 }
 
 func (s *AuthService) User(ctx context.Context, id string) (dto.User, error) {
@@ -86,13 +118,18 @@ func (s *AuthService) User(ctx context.Context, id string) (dto.User, error) {
 	return toDTO(u), nil
 }
 
-func (s *AuthService) session(u *model.User) (dto.Session, error) {
-	access, err := jwtx.Sign(s.secret, jwtx.Access, u.ID, u.Email, u.Role)
+func (s *AuthService) session(ctx context.Context, u *model.User) (dto.Session, error) {
+	access, err := jwtx.Sign(s.secret, jwtx.Access, "", u.ID, u.Email, u.Role)
 	if err != nil {
 		return dto.Session{}, err
 	}
-	refresh, err := jwtx.Sign(s.secret, jwtx.Refresh, u.ID, u.Email, u.Role)
+	jti := uuid.Must(uuid.NewV7()).String()
+	refresh, err := jwtx.Sign(s.secret, jwtx.Refresh, jti, u.ID, u.Email, u.Role)
 	if err != nil {
+		return dto.Session{}, err
+	}
+	now := time.Now().UTC()
+	if err := s.tokens.Create(ctx, &model.RefreshToken{ID: jti, UserID: u.ID, ExpiresAt: now.Add(jwtx.RefreshTTL), CreatedAt: now}); err != nil {
 		return dto.Session{}, err
 	}
 	return dto.Session{AccessToken: access, RefreshToken: refresh, User: toDTO(u)}, nil

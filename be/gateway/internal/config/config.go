@@ -4,6 +4,7 @@ import (
 	"fmt"
 
 	"github.com/kelseyhightower/envconfig"
+	"tiketku/pkg/jwtx"
 )
 
 type Config struct {
@@ -25,6 +26,9 @@ func Load() (Config, error) {
 	var c Config
 	if err := envconfig.Process("", &c); err != nil {
 		return c, fmt.Errorf("load config: %w", err)
+	}
+	if len(c.JWTSecret) < jwtx.MinSecretLen {
+		return c, fmt.Errorf("load config: JWT_SECRET must be at least %d characters", jwtx.MinSecretLen)
 	}
 	return c, nil
 }

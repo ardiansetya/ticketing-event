@@ -1,15 +1,15 @@
-global:
+﻿global:
   scrape_interval: 5s
 
 scrape_configs:
   # One job per Go service so `job` is the service name in every query.
-  - { job_name: gateway, static_configs: [{ targets: ["gateway:8080"] }] }
-  - { job_name: auth, static_configs: [{ targets: ["auth:8080"] }] }
-  - { job_name: event, static_configs: [{ targets: ["event:8080"] }] }
-  - { job_name: order, static_configs: [{ targets: ["order:8080"] }] }
-  - { job_name: payment, static_configs: [{ targets: ["payment:8080"] }] }
-  - { job_name: notification, static_configs: [{ targets: ["notification:8080"] }] }
-  - { job_name: analytics, static_configs: [{ targets: ["analytics:8080"] }] }
+  - { job_name: gateway, static_configs: [{ targets: ["gateway:9091"] }] }
+  - { job_name: auth, static_configs: [{ targets: ["auth:9091"] }] }
+  - { job_name: event, static_configs: [{ targets: ["event:9091"] }] }
+  - { job_name: order, static_configs: [{ targets: ["order:9091"] }] }
+  - { job_name: payment, static_configs: [{ targets: ["payment:9091"] }] }
+  - { job_name: notification, static_configs: [{ targets: ["notification:9091"] }] }
+  - { job_name: analytics, static_configs: [{ targets: ["analytics:9091"] }] }
   # rabbitmq_prometheus plugin (on by default in the official image); per-object gives per-queue depth.
   - job_name: rabbitmq
     metrics_path: /metrics/per-object

@@ -1,5 +1,5 @@
 import { z } from "zod"
-import { getSession, setSession } from "./session"
+import { getAccessToken, setSession } from "./session"
 import {
   ApiErrorBody,
   CreatedOrder,
@@ -26,9 +26,10 @@ type Init = RequestInit & { auth?: boolean }
 async function send(path: string, init: Init): Promise<Response> {
   const headers = new Headers(init.headers)
   if (init.body) headers.set("Content-Type", "application/json")
-  const token = init.auth ? getSession()?.access_token : undefined
+  const token = init.auth ? getAccessToken() : null
   if (token) headers.set("Authorization", `Bearer ${token}`)
-  return fetch(`${API_URL}${path}`, { ...init, headers })
+  // credentials: the httpOnly refresh cookie must ride along on /auth/* calls to the gateway origin.
+  return fetch(`${API_URL}${path}`, { ...init, headers, credentials: "include" })
 }
 
 let refreshing: Promise<boolean> | null = null
@@ -36,13 +37,8 @@ let refreshing: Promise<boolean> | null = null
 /** One refresh in flight at a time; concurrent 401s wait for the same result. */
 function refresh(): Promise<boolean> {
   refreshing ??= (async () => {
-    const current = getSession()
-    if (!current) return false
-    const res = await send("/auth/refresh", {
-      method: "POST",
-      body: JSON.stringify({ refresh_token: current.refresh_token }),
-    })
-    if (!res.ok) {
+    const res = await send("/auth/refresh", { method: "POST" }).catch(() => null)
+    if (!res?.ok) {
       setSession(null)
       return false
     }
@@ -79,6 +75,7 @@ export const api = {
     request(Session, "/auth/register", { method: "POST", body: json({ email, password, role }) }),
   login: (email: string, password: string) =>
     request(Session, "/auth/login", { method: "POST", body: json({ email, password }) }),
+  logout: () => request(z.null(), "/auth/logout", { method: "POST" }),
 
   events: (page: number, limit: number) => request(EventPage, `/events?page=${page}&limit=${limit}`),
   event: (id: string) => request(Event, `/events/${id}`),

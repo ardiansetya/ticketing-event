@@ -24,7 +24,7 @@ import (
 const secret = "test-secret"
 
 func token(t *testing.T, role string) string {
-	s, err := jwtx.Sign([]byte(secret), jwtx.Access, "user-"+role, role+"@x.test", role)
+	s, err := jwtx.Sign([]byte(secret), jwtx.Access, "", "user-"+role, role+"@x.test", role)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -128,6 +128,7 @@ func TestGateway(t *testing.T) {
 	t.Run("cors preflight", func(t *testing.T) {
 		res, _ := do("OPTIONS", "/api/orders", "", map[string]string{"Origin": "http://localhost:3000"})
 		if res.StatusCode != 204 || res.Header.Get("Access-Control-Allow-Origin") != "http://localhost:3000" ||
+			res.Header.Get("Access-Control-Allow-Credentials") != "true" ||
 			!strings.Contains(res.Header.Get("Access-Control-Allow-Headers"), "Idempotency-Key") {
 			t.Fatalf("preflight: %d %v", res.StatusCode, res.Header)
 		}

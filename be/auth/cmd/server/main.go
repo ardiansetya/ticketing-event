@@ -32,8 +32,8 @@ func main() {
 		log.Error("database", "err", err)
 		os.Exit(1)
 	}
-	svc := service.NewAuthService(repository.NewUserRepository(gdb), cfg.JWTSecret)
-	r := router.New(log, controller.NewAuthController(svc, log))
+	svc := service.NewAuthService(repository.NewUserRepository(gdb), repository.NewRefreshTokenRepository(gdb), cfg.JWTSecret, cfg.RefreshReuseGrace)
+	r := router.New(log, controller.NewAuthController(svc, log, cfg.CookiePath, cfg.CookieSecure))
 	if err := httpx.Run(ctx, log, cfg.Addr, r); err != nil {
 		log.Error("http", "err", err)
 		os.Exit(1)

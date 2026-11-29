@@ -11,18 +11,16 @@ type LoginRequest struct {
 	Password string `json:"password" binding:"required"`
 }
 
-type RefreshRequest struct {
-	RefreshToken string `json:"refresh_token" binding:"required"`
-}
-
 type User struct {
 	ID    string `json:"id"`
 	Email string `json:"email"`
 	Role  string `json:"role"`
 }
 
+// Session is the login result. The refresh token never goes in the body: the controller sets it as
+// an httpOnly cookie so page scripts (and any XSS) cannot read it.
 type Session struct {
 	AccessToken  string `json:"access_token"`
-	RefreshToken string `json:"refresh_token"`
+	RefreshToken string `json:"-"`
 	User         User   `json:"user"`
 }

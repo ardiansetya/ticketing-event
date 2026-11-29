@@ -13,7 +13,8 @@ export type Role = z.infer<typeof Role>
 export const User = z.object({ id: z.string(), email: z.string(), role: Role })
 export type User = z.infer<typeof User>
 
-export const Session = z.object({ access_token: z.string(), refresh_token: z.string(), user: User })
+// The refresh token never reaches JS: the gateway sets it as an httpOnly cookie.
+export const Session = z.object({ access_token: z.string(), user: User })
 export type Session = z.infer<typeof Session>
 
 export const Event = z.object({

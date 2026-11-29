@@ -1,4 +1,4 @@
-name: tiketku
+﻿name: tiketku
 
 x-go-service: &go-service
   image: tiketku-be:dev # built once by the gateway service, shared by all Go services
@@ -13,7 +13,7 @@ x-common-env: &common-env
   GIN_MODE: release
   AMQP_URL: amqp://tiketku:tiketku@rabbitmq:5672/
   REDIS_ADDR: redis:6379
-  JWT_SECRET: ${JWT_SECRET:-dev-only-change-me}
+  JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET (min 32 chars) in .env, see .env.example}
 
 services:
   postgres:
@@ -23,7 +23,7 @@ services:
       POSTGRES_USER: tiketku
       POSTGRES_PASSWORD: tiketku
       POSTGRES_DB: tiketku
-    ports: ["5432:5432"]
+    ports: ["127.0.0.1:5432:5432"] # infra ports are for local tools only
     volumes:
       - pgdata:/var/lib/postgresql/data
       - ./postgres/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
@@ -35,7 +35,7 @@ services:
   redis:
     image: redis:7-alpine
     command: ["redis-server", "--appendonly", "yes"]
-    ports: ["6379:6379"]
+    ports: ["127.0.0.1:6379:6379"]
     volumes: [redisdata:/data]
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
@@ -47,7 +47,7 @@ services:
     environment:
       RABBITMQ_DEFAULT_USER: tiketku
       RABBITMQ_DEFAULT_PASS: tiketku
-    ports: ["5672:5672", "15672:15672"]
+    ports: ["127.0.0.1:5672:5672", "127.0.0.1:15672:15672"]
     volumes: [rabbitdata:/var/lib/rabbitmq]
     healthcheck:
       test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
@@ -56,7 +56,7 @@ services:
 
   mailpit:
     image: axllent/mailpit:latest
-    ports: ["8025:8025", "1025:1025"]
+    ports: ["127.0.0.1:8025:8025", "127.0.0.1:1025:1025"]
 
   gateway:
     <<: *go-service
@@ -127,18 +127,18 @@ services:
   prometheus:
     image: prom/prometheus:v3.5.0
     volumes: [./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro]
-    ports: ["9090:9090"]
+    ports: ["127.0.0.1:9090:9090"]
 
   grafana:
     image: grafana/grafana:12.1.1
     environment:
       GF_AUTH_ANONYMOUS_ENABLED: "true"
-      GF_AUTH_ANONYMOUS_ORG_ROLE: Admin # local dev only
-      GF_AUTH_DISABLE_LOGIN_FORM: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer # anyone may look; editing needs the admin login
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?set GRAFANA_ADMIN_PASSWORD in .env}
     volumes:
       - ./grafana/provisioning:/etc/grafana/provisioning:ro
       - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
-    ports: ["3001:3000"] # 3000 is the Next.js dev server
+    ports: ["127.0.0.1:3001:3000"] # 3000 is the Next.js dev server
     depends_on: [prometheus]
 
 volumes:

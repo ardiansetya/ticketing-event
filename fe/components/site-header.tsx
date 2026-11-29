@@ -3,19 +3,21 @@
 import { Ticket } from "@phosphor-icons/react"
 import { useQueryClient } from "@tanstack/react-query"
 import Link from "next/link"
-import { useRouter } from "next/navigation"
 import { buttonVariants } from "@/components/ui/button"
+import { api } from "@/lib/api"
 import { setSession, useSession } from "@/lib/session"
 
 export function SiteHeader() {
   const session = useSession()
-  const router = useRouter()
   const qc = useQueryClient()
 
-  function logout() {
+  async function logout() {
+    // Revoke the refresh token server-side; clear local state even if the request fails.
+    await api.logout().catch(() => {})
     setSession(null)
     qc.clear()
-    router.push("/")
+    // Hard navigation: a soft push would race the protected page's own redirect to /login.
+    window.location.assign("/")
   }
 
   return (

@@ -28,13 +28,15 @@ type Claims struct {
 	jwt.RegisteredClaims
 }
 
-func Sign(secret []byte, kind Kind, userID, email, role string) (string, error) {
+// Sign issues a token. id becomes the jti; refresh tokens need it so they can be revoked.
+func Sign(secret []byte, kind Kind, id, userID, email, role string) (string, error) {
 	ttl := AccessTTL
 	if kind == Refresh {
 		ttl = RefreshTTL
 	}
 	now := time.Now()
 	claims := Claims{Email: email, Role: role, Kind: kind, RegisteredClaims: jwt.RegisteredClaims{
+		ID:        id,
 		Subject:   userID,
 		IssuedAt:  jwt.NewNumericDate(now),
 		ExpiresAt: jwt.NewNumericDate(now.Add(ttl)),
@@ -45,6 +47,9 @@ func Sign(secret []byte, kind Kind, userID, email, role string) (string, error) 
 	}
 	return s, nil
 }
+
+// MinSecretLen guards against weak HS256 keys; services refuse to start with a shorter JWT_SECRET.
+const MinSecretLen = 32
 
 // Verify checks signature, expiry, and that the token is of the expected kind.
 func Verify(secret []byte, kind Kind, token string) (*Claims, error) {

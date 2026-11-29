@@ -26,6 +26,7 @@ func New(cfg config.Config, log *slog.Logger, rdb *redis.Client, stream *control
 	api.POST("/auth/register", authSvc)
 	api.POST("/auth/login", authSvc)
 	api.POST("/auth/refresh", authSvc)
+	api.POST("/auth/logout", authSvc)
 
 	api.GET("/events", eventSvc)
 	api.GET("/events/:id", eventSvc)

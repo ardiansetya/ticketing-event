@@ -25,7 +25,10 @@ const (
 	HeaderUserEmail = "X-User-Email"
 )
 
-// New returns gin.New() with request ID, access log + latency metric, recovery, GET /healthz and GET /metrics.
+// MetricsAddr serves GET /metrics on its own port, kept off the public one (only Prometheus reaches it).
+const MetricsAddr = ":9091"
+
+// New returns gin.New() with request ID, access log + latency metric, recovery and GET /healthz.
 func New(log *slog.Logger) *gin.Engine {
 	r := gin.New()
 	r.Use(requestID(), accessLog(log), gin.CustomRecovery(func(c *gin.Context, err any) {
@@ -33,7 +36,6 @@ func New(log *slog.Logger) *gin.Engine {
 		Fail(c, http.StatusInternalServerError, "INTERNAL", "Terjadi kesalahan di server")
 	}))
 	r.GET("/healthz", func(c *gin.Context) { c.JSON(http.StatusOK, gin.H{"status": "ok"}) })
-	r.GET("/metrics", gin.WrapH(promhttp.Handler()))
 	return r
 }
 
@@ -89,12 +91,20 @@ func RequireUser(role string) gin.HandlerFunc {
 	}
 }
 
-// Run serves h on addr until ctx is cancelled, then drains in-flight requests.
+// Run serves h on addr (and Prometheus metrics on MetricsAddr) until ctx is cancelled, then drains
+// in-flight requests.
 func Run(ctx context.Context, log *slog.Logger, addr string, h http.Handler) error {
 	srv := &http.Server{Addr: addr, Handler: h, ReadHeaderTimeout: 10 * time.Second}
+	metricsSrv := &http.Server{Addr: MetricsAddr, Handler: promhttp.Handler(), ReadHeaderTimeout: 10 * time.Second}
+	go func() {
+		if err := metricsSrv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			log.Warn("metrics server stopped", "err", err)
+		}
+	}()
+	defer metricsSrv.Close()
 	errc := make(chan error, 1)
 	go func() { errc <- srv.ListenAndServe() }()
-	log.Info("http listening", "addr", addr)
+	log.Info("http listening", "addr", addr, "metrics", MetricsAddr)
 	select {
 	case err := <-errc:
 		return err

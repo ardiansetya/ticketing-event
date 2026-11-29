@@ -13,6 +13,7 @@ func New(log *slog.Logger, h *controller.AuthController) *gin.Engine {
 	r.POST("/auth/register", h.Register)
 	r.POST("/auth/login", h.Login)
 	r.POST("/auth/refresh", h.Refresh)
+	r.POST("/auth/logout", h.Logout)
 	r.GET("/users/:id", h.User) // internal only: the gateway does not route /users
 	return r
 }
