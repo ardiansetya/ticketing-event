@@ -65,7 +65,7 @@
       "gridPos": { "x": 18, "y": 16, "w": 6, "h": 8 },
       "datasource": { "type": "prometheus", "uid": "prom" },
       "targets": [
-        { "refId": "A", "legendFormat": "{{queue}}", "expr": "sum by (queue) (broker_messages_consumed_total{result=\"dlq\"})" }
+        { "refId": "A", "legendFormat": "{{queue}}", "expr": "sum by (queue) (broker_messages_consumed_total{result=\"dlq\"}) or vector(0)" }
       ]
     }
   ]
