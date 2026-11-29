@@ -1,0 +1,119 @@
+name: tiketku
+
+x-go-service: &go-service
+  image: tiketku-be:dev # built once by the gateway service, shared by all Go services
+  pull_policy: never
+  restart: unless-stopped
+  depends_on:
+    postgres: { condition: service_healthy }
+    redis: { condition: service_healthy }
+    rabbitmq: { condition: service_healthy }
+
+x-common-env: &common-env
+  GIN_MODE: release
+  AMQP_URL: amqp://tiketku:tiketku@rabbitmq:5672/
+  REDIS_ADDR: redis:6379
+  JWT_SECRET: ${JWT_SECRET:-dev-only-change-me}
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: tiketku
+      POSTGRES_PASSWORD: tiketku
+      POSTGRES_DB: tiketku
+    ports: ["5432:5432"]
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./postgres/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U tiketku"]
+      interval: 3s
+      retries: 20
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    ports: ["6379:6379"]
+    volumes: [redisdata:/data]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      retries: 20
+
+  rabbitmq:
+    image: rabbitmq:4-management
+    environment:
+      RABBITMQ_DEFAULT_USER: tiketku
+      RABBITMQ_DEFAULT_PASS: tiketku
+    ports: ["5672:5672", "15672:15672"]
+    volumes: [rabbitdata:/var/lib/rabbitmq]
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 5s
+      retries: 30
+
+  mailpit:
+    image: axllent/mailpit:latest
+    ports: ["8025:8025", "1025:1025"]
+
+  gateway:
+    <<: *go-service
+    build: { context: ../be }
+    entrypoint: ["/bin/gateway"]
+    environment:
+      <<: *common-env
+      AUTH_URL: http://auth:8080
+      EVENT_URL: http://event:8080
+      ORDER_URL: http://order:8080
+      PAYMENT_URL: http://payment:8080
+      CORS_ORIGIN: ${CORS_ORIGIN:-http://localhost:3000}
+    ports: ["8080:8080"]
+
+  auth:
+    <<: *go-service
+    entrypoint: ["/bin/auth"]
+    environment:
+      <<: *common-env
+      DATABASE_URL: postgres://tiketku:tiketku@postgres:5432/tiketku?sslmode=disable&search_path=auth
+
+  event:
+    <<: *go-service
+    entrypoint: ["/bin/event"]
+    environment:
+      <<: *common-env
+      DATABASE_URL: postgres://tiketku:tiketku@postgres:5432/tiketku?sslmode=disable&search_path=event
+
+  order:
+    <<: *go-service
+    entrypoint: ["/bin/order"]
+    environment:
+      <<: *common-env
+      DATABASE_URL: postgres://tiketku:tiketku@postgres:5432/tiketku?sslmode=disable&search_path=orders
+      EVENT_URL: http://event:8080
+      ORDER_TTL: ${ORDER_TTL:-10m}
+
+  payment:
+    <<: *go-service
+    entrypoint: ["/bin/payment"]
+    environment:
+      <<: *common-env
+      DATABASE_URL: postgres://tiketku:tiketku@postgres:5432/tiketku?sslmode=disable&search_path=payment
+      ORDER_URL: http://order:8080
+
+  notification:
+    <<: *go-service
+    entrypoint: ["/bin/notification"]
+    environment:
+      <<: *common-env
+      DATABASE_URL: postgres://tiketku:tiketku@postgres:5432/tiketku?sslmode=disable&search_path=notif
+      AUTH_URL: http://auth:8080
+      EVENT_URL: http://event:8080
+      SMTP_ADDR: mailpit:1025
+      MAIL_FROM: tiket@tiketku.test
+      RETRY_DELAYS: ${RETRY_DELAYS:-5s,30s,2m}
+
+volumes:
+  pgdata:
+  redisdata:
+  rabbitdata:

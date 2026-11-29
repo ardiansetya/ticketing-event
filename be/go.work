@@ -1,0 +1,11 @@
+go 1.26.5
+
+use (
+	./auth
+	./event
+	./gateway
+	./notification
+	./order
+	./payment
+	./pkg
+)
