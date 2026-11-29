@@ -5,11 +5,50 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"gorm.io/gorm"
 	"tiketku/event/internal/model"
 )
 
-var ErrNotFound = errors.New("event not found")
+var (
+	ErrNotFound       = errors.New("event not found")
+	ErrQuotaBelowSold = errors.New("quota below seats already taken")
+	ErrHasSales       = errors.New("event has sales")
+)
+
+// Update rewrites the editable fields. remaining moves by the quota change (the SQL right-hand side
+// sees the old quota); the remaining_in_range CHECK rejects a quota below the seats already taken.
+func (r *EventRepository) Update(ctx context.Context, e *model.Event) error {
+	res := r.db.WithContext(ctx).Model(&model.Event{}).Where("id = ?", e.ID).Updates(map[string]any{
+		"name": e.Name, "venue": e.Venue, "starts_at": e.StartsAt, "price": e.Price, "quota": e.Quota,
+		"remaining": gorm.Expr("remaining + (? - quota)", e.Quota),
+	})
+	var pg *pgconn.PgError
+	if errors.As(res.Error, &pg) && pg.Code == "23514" { // check_violation
+		return ErrQuotaBelowSold
+	}
+	if res.Error != nil {
+		return fmt.Errorf("update event: %w", res.Error)
+	}
+	if res.RowsAffected == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// DeleteUnsold deletes the event only while no seat has been taken.
+// shortcut: "taken" is the async mirror of the order service's Redis stock, so an order reserved
+// in the last few milliseconds can slip through; soft-delete (hide + block new orders) if that matters.
+func (r *EventRepository) DeleteUnsold(ctx context.Context, id string) error {
+	res := r.db.WithContext(ctx).Where("id = ? AND remaining = quota", id).Delete(&model.Event{})
+	if res.Error != nil {
+		return fmt.Errorf("delete event: %w", res.Error)
+	}
+	if res.RowsAffected == 0 {
+		return ErrHasSales
+	}
+	return nil
+}
 
 type EventRepository struct{ db *gorm.DB }
 

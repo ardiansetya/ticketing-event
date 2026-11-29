@@ -1,4 +1,4 @@
-import type { z } from "zod"
+import { z } from "zod"
 import { getSession, setSession } from "./session"
 import {
   ApiErrorBody,
@@ -88,6 +88,14 @@ export const api = {
       auth: true,
       body: json({ ...input, starts_at: new Date(input.starts_at).toISOString() }),
     }),
+
+  updateEvent: (id: string, input: NewEvent) =>
+    request(Event, `/events/${id}`, {
+      method: "PUT",
+      auth: true,
+      body: json({ ...input, starts_at: new Date(input.starts_at).toISOString() }),
+    }),
+  deleteEvent: (id: string) => request(z.null(), `/events/${id}`, { method: "DELETE", auth: true }),
 
   createOrder: (eventId: string, qty: number, idempotencyKey: string) =>
     request(CreatedOrder, "/orders", {

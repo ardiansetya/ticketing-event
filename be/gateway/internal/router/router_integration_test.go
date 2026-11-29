@@ -101,6 +101,14 @@ func TestGateway(t *testing.T) {
 		if res.StatusCode != 200 || body["user"] != "user-organizer" || body["role"] != "organizer" {
 			t.Fatalf("organizer: %d %v", res.StatusCode, body)
 		}
+		for _, m := range []string{"PUT", "DELETE"} {
+			if res, _ := do(m, "/api/events/e1", token(t, "buyer"), nil); res.StatusCode != 403 {
+				t.Fatalf("buyer %s event: %d", m, res.StatusCode)
+			}
+			if res, body := do(m, "/api/events/e1", token(t, "organizer"), nil); res.StatusCode != 200 || body["path"] != "/events/e1" {
+				t.Fatalf("organizer %s event: %d %v", m, res.StatusCode, body)
+			}
+		}
 		if res, body := do("GET", "/api/organizer/stats/e1", token(t, "organizer"), nil); res.StatusCode != 200 || body["path"] != "/organizer/stats/e1" {
 			t.Fatalf("stats proxied to analytics: %d %v", res.StatusCode, body)
 		}

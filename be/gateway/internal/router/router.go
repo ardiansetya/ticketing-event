@@ -30,6 +30,8 @@ func New(cfg config.Config, log *slog.Logger, rdb *redis.Client, stream *control
 	api.GET("/events", eventSvc)
 	api.GET("/events/:id", eventSvc)
 	api.POST("/events", organizer, eventSvc)
+	api.PUT("/events/:id", organizer, eventSvc)
+	api.DELETE("/events/:id", organizer, eventSvc)
 
 	api.POST("/orders", buyer, mw.RateLimit(rdb, cfg.OrderRateLimit, log), orderSvc)
 	api.GET("/orders", buyer, orderSvc)

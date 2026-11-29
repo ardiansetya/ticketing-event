@@ -68,4 +68,43 @@ func TestEventService(t *testing.T) {
 	if err := svc.ApplyStockEvent(ctx, over); err == nil {
 		t.Fatal("going below zero must fail (CHECK constraint) so the message is retried, not silently applied")
 	}
+
+	// Edit
+	edit := dto.UpdateEventRequest{Name: "Konser Uji Edit", Venue: "Aula Baru", StartsAt: time.Now().Add(2 * time.Hour), Price: 60000, Quota: 10}
+	if _, err := svc.Update(ctx, "0193f1c2-0000-7000-8000-0000000000ff", created.ID, edit); !errors.Is(err, service.ErrForbidden) {
+		t.Fatalf("another organizer: %v", err)
+	}
+	past := edit
+	past.StartsAt = time.Now().Add(-time.Hour)
+	if _, err := svc.Update(ctx, organizer, created.ID, past); !errors.Is(err, service.ErrPastEvent) {
+		t.Fatalf("past date: %v", err)
+	}
+	apply(events.OrderCreated, 3) // 3 seats taken
+	edit.Quota = 2
+	if _, err := svc.Update(ctx, organizer, created.ID, edit); !errors.Is(err, service.ErrQuotaBelowSold) {
+		t.Fatalf("quota below sold: %v", err)
+	}
+	edit.Quota = 20
+	updated, err := svc.Update(ctx, organizer, created.ID, edit)
+	if err != nil || updated.Quota != 20 || updated.Remaining != 17 || updated.Price != 60000 || updated.Name != "Konser Uji Edit" {
+		t.Fatalf("update: %+v %v", updated, err)
+	}
+
+	// Delete
+	if err := svc.Delete(ctx, "0193f1c2-0000-7000-8000-0000000000ff", created.ID); !errors.Is(err, service.ErrForbidden) {
+		t.Fatalf("another organizer delete: %v", err)
+	}
+	if err := svc.Delete(ctx, organizer, created.ID); !errors.Is(err, service.ErrHasSales) {
+		t.Fatalf("delete with sales: %v", err)
+	}
+	apply(events.OrderExpired, 3)
+	if err := svc.Delete(ctx, organizer, created.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.Get(ctx, created.ID); !errors.Is(err, service.ErrNotFound) {
+		t.Fatal("deleted event must be gone")
+	}
+	if err := svc.Delete(ctx, organizer, created.ID); !errors.Is(err, service.ErrNotFound) {
+		t.Fatalf("delete twice: %v", err)
+	}
 }

@@ -15,6 +15,9 @@ type CreateEventRequest struct {
 	Quota    int       `json:"quota" binding:"required,min=1,max=100000"`
 }
 
+// UpdateEventRequest replaces every editable field (PUT semantics).
+type UpdateEventRequest = CreateEventRequest
+
 type Event struct {
 	ID          string    `json:"id"`
 	OrganizerID string    `json:"organizer_id"`

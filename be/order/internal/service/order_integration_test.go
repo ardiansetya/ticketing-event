@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -29,35 +30,41 @@ const (
 )
 
 type env struct {
-	svc *service.OrderService
-	db  *gorm.DB
-	rdb *redis.Client
+	svc   *service.OrderService
+	db    *gorm.DB
+	rdb   *redis.Client
+	quota *atomic.Int64
 }
 
+// setup serves a fresh event (nothing sold) whose quota the test can change later.
 func setup(t *testing.T, remaining int) env {
 	t.Helper()
 	gdb := testkit.Postgres(t, order.Migrations)
 	rdb := redis.NewClient(&redis.Options{Addr: testkit.Redis(t)})
 	t.Cleanup(func() { _ = rdb.Close() })
+	quota := &atomic.Int64{}
+	quota.Store(int64(remaining))
 	events := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/events/"+eventID {
 			http.NotFound(w, r)
 			return
 		}
-		_ = json.NewEncoder(w).Encode(map[string]any{"id": eventID, "price": price, "remaining": remaining, "starts_at": time.Now().Add(24 * time.Hour)})
+		q := quota.Load()
+		_ = json.NewEncoder(w).Encode(map[string]any{"id": eventID, "price": price, "quota": q, "remaining": q, "starts_at": time.Now().Add(24 * time.Hour)})
 	}))
 	t.Cleanup(events.Close)
 	svc := service.NewOrderService(repository.NewOrderRepository(gdb), repository.NewStockStore(rdb),
 		client.NewEventClient(events.URL), time.Minute, testkit.Log())
-	return env{svc: svc, db: gdb, rdb: rdb}
+	return env{svc: svc, db: gdb, rdb: rdb, quota: quota}
 }
 
+// stock is the number of seats still available: quota - sold (Redis counts sold seats).
 func (e env) stock(t *testing.T) int {
-	n, err := e.rdb.Get(context.Background(), "stock:"+eventID).Int()
+	n, err := e.rdb.Get(context.Background(), "sold:"+eventID).Int()
 	if err != nil {
 		t.Fatal(err)
 	}
-	return n
+	return int(e.quota.Load()) - n
 }
 
 func (e env) outbox(t *testing.T, orderID, eventType string) int64 {
@@ -190,6 +197,26 @@ func TestOrderService(t *testing.T) {
 	q, err := ch.QueueDeclarePassive(capture.Name, true, false, false, false, nil)
 	if err != nil || int64(q.Messages) != unpublished {
 		t.Fatalf("published %d messages, want %d (%v)", q.Messages, unpublished, err)
+	}
+}
+
+func TestQuotaChangeAppliesWithinCacheTTL(t *testing.T) {
+	ctx := context.Background()
+	e := setup(t, 2)
+	req := dto.CreateOrderRequest{EventID: eventID, Qty: 2}
+	if _, err := e.svc.Create(ctx, alice, "q-1", req); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.svc.Create(ctx, alice, "q-2", req); !errors.Is(err, service.ErrStockNotEnough) {
+		t.Fatalf("sold out: %v", err)
+	}
+	e.quota.Store(4) // organizer raises the quota; no Redis change needed
+	testkit.Eventually(t, 10*time.Second, func() bool {
+		_, err := e.svc.Create(ctx, alice, "q-3", req)
+		return err == nil
+	}, "new quota reaches the order service after the event cache expires")
+	if e.stock(t) != 0 {
+		t.Fatalf("remaining = %d, want 0", e.stock(t))
 	}
 }
 

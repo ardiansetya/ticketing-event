@@ -1,5 +1,6 @@
 "use client"
 
+import { PencilSimple, Trash } from "@phosphor-icons/react"
 import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query"
 import { AnimatePresence, motion } from "motion/react"
 import Image from "next/image"
@@ -12,6 +13,7 @@ import { api } from "@/lib/api"
 import { eventImage, rupiah, shortDate } from "@/lib/format"
 import { useRequireRole } from "@/lib/use-require-role"
 import { NewEvent, type Event, type EventStats } from "@/lib/types"
+import { cn } from "@/lib/utils"
 
 const STATS_POLL_MS = 5000
 
@@ -30,6 +32,14 @@ export default function OrganizerDashboard() {
       refetchInterval: (q: { state: { status: string } }) => (q.state.status === "error" ? false : STATS_POLL_MS),
     })),
   })
+  const [editing, setEditing] = useState<Event | null>(null)
+  const [notice, setNotice] = useState<string>()
+
+  function startEdit(e: Event) {
+    setNotice(undefined)
+    setEditing(e)
+    document.getElementById("event-form")?.scrollIntoView({ behavior: "smooth", block: "start" })
+  }
 
   return (
     <div className="mx-auto max-w-[1400px] px-4 py-10 md:px-8 md:py-16">
@@ -66,25 +76,48 @@ export default function OrganizerDashboard() {
                   animate={{ opacity: 1, y: 0 }}
                   transition={{ duration: 0.5, ease: [0.16, 1, 0.3, 1] }}
                 >
-                  <EventSales event={e} stats={stats[i]?.data} />
+                  <EventSales event={e} stats={stats[i]?.data} onEdit={() => startEdit(e)} editing={editing?.id === e.id} />
                 </motion.li>
               ))}
             </AnimatePresence>
           </ul>
         </section>
 
-        <aside className="lg:sticky lg:top-24 lg:self-start">
-          <CreateEventForm />
+        <aside id="event-form" className="scroll-mt-24 lg:sticky lg:top-24 lg:self-start">
+          <EventForm
+            key={editing?.id ?? "new"}
+            editing={editing}
+            notice={notice}
+            onDone={(message) => {
+              setEditing(null)
+              setNotice(message)
+            }}
+          />
         </aside>
       </div>
     </div>
   )
 }
 
-function EventSales({ event, stats }: { event: Event; stats?: EventStats }) {
+function EventSales({ event, stats, onEdit, editing }: { event: Event; stats?: EventStats; onEdit: () => void; editing: boolean }) {
+  const qc = useQueryClient()
   const taken = event.quota - event.remaining
+  const remove = useMutation({
+    mutationFn: () => api.deleteEvent(event.id),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["events"] }),
+  })
+
+  function confirmDelete() {
+    if (window.confirm(`Hapus event "${event.name}"? Tindakan ini tidak bisa dibatalkan.`)) remove.mutate()
+  }
+
   return (
-    <div className="grid gap-5 rounded-xl border border-border p-4 sm:grid-cols-[120px_1fr] sm:p-5">
+    <div
+      className={cn(
+        "grid gap-5 rounded-xl border p-4 sm:grid-cols-[120px_1fr] sm:p-5",
+        editing ? "border-primary" : "border-border"
+      )}
+    >
       <div className="relative hidden aspect-square overflow-hidden rounded-lg bg-muted sm:block">
         <Image src={eventImage(event.id, 300, 300)} alt="" fill sizes="120px" className="object-cover" />
       </div>
@@ -104,9 +137,29 @@ function EventSales({ event, stats }: { event: Event; stats?: EventStats }) {
             value={stats ? (stats.orders.RESERVED + stats.orders.PENDING).toLocaleString("id-ID") : "-"}
           />
         </dl>
+        <div className="mt-4 flex flex-wrap items-center gap-2">
+          <Button variant="outline" size="sm" onClick={onEdit} aria-pressed={editing}>
+            <PencilSimple aria-hidden /> Ubah
+          </Button>
+          <Button variant="ghost" size="sm" className="text-destructive" onClick={confirmDelete} disabled={remove.isPending}>
+            <Trash aria-hidden /> {remove.isPending ? "Menghapus..." : "Hapus"}
+          </Button>
+        </div>
+        {remove.error && (
+          <div className="mt-3">
+            <FormError message={remove.error.message} />
+          </div>
+        )}
       </div>
     </div>
   )
+}
+
+/** ISO instant -> value for <input type="datetime-local"> in the viewer's time zone. */
+function toLocalInput(iso: string) {
+  const d = new Date(iso)
+  const p = (n: number) => String(n).padStart(2, "0")
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`
 }
 
 function Stat({ label, value }: { label: string; value: string }) {
@@ -120,16 +173,16 @@ function Stat({ label, value }: { label: string; value: string }) {
 
 type Errors = Partial<Record<keyof NewEvent, string[]>>
 
-function CreateEventForm() {
+function EventForm({ editing, notice, onDone }: { editing: Event | null; notice?: string; onDone: (notice: string) => void }) {
   const qc = useQueryClient()
   const [errors, setErrors] = useState<Errors>({})
-  const [formKey, setFormKey] = useState(0)
 
-  const create = useMutation({
-    mutationFn: api.createEvent,
+  const save = useMutation({
+    mutationFn: (input: NewEvent) => (editing ? api.updateEvent(editing.id, input) : api.createEvent(input)),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["events"] })
-      setFormKey((k) => k + 1) // reset the uncontrolled form
+      // The parent remounts this form (key change), which also clears the uncontrolled inputs.
+      onDone(editing ? "Perubahan disimpan." : "Event dibuat dan sudah tampil di daftar.")
     },
   })
 
@@ -141,30 +194,53 @@ function CreateEventForm() {
       return
     }
     setErrors({})
-    create.mutate(parsed.data)
+    save.mutate(parsed.data)
   }
 
   const err = (k: keyof NewEvent) => errors[k]?.[0]
+  const sold = editing ? editing.quota - editing.remaining : 0
 
   return (
-    <form key={formKey} onSubmit={onSubmit} noValidate className="grid gap-5 rounded-xl bg-muted/70 p-6">
-      <h2 className="text-2xl font-semibold tracking-tight">Buat event</h2>
-      <Field label="Nama event" name="name" error={err("name")} />
-      <Field label="Venue" name="venue" error={err("venue")} />
-      <Field label="Tanggal dan jam mulai" name="starts_at" type="datetime-local" error={err("starts_at")} />
+    <form onSubmit={onSubmit} noValidate className="grid gap-5 rounded-xl bg-muted/70 p-6">
+      <h2 className="text-2xl font-semibold tracking-tight">{editing ? "Ubah event" : "Buat event"}</h2>
+      <Field label="Nama event" name="name" defaultValue={editing?.name} error={err("name")} />
+      <Field label="Venue" name="venue" defaultValue={editing?.venue} error={err("venue")} />
+      <Field
+        label="Tanggal dan jam mulai"
+        name="starts_at"
+        type="datetime-local"
+        defaultValue={editing ? toLocalInput(editing.starts_at) : undefined}
+        error={err("starts_at")}
+      />
       <div className="grid grid-cols-2 gap-4">
-        <Field label="Harga (Rp)" name="price" type="number" inputMode="numeric" min={0} step={1000} error={err("price")} />
-        <Field label="Kuota" name="quota" type="number" inputMode="numeric" min={1} error={err("quota")} />
+        <Field label="Harga (Rp)" name="price" type="number" inputMode="numeric" min={0} step={1000} defaultValue={editing?.price} error={err("price")} />
+        <Field
+          label="Kuota"
+          name="quota"
+          type="number"
+          inputMode="numeric"
+          min={Math.max(1, sold)}
+          defaultValue={editing?.quota}
+          hint={sold > 0 ? `Minimal ${sold.toLocaleString("id-ID")} (sudah terjual)` : undefined}
+          error={err("quota")}
+        />
       </div>
-      <FormError message={create.error?.message} />
-      {create.isSuccess && (
+      <FormError message={save.error?.message} />
+      {notice && !save.isPending && !save.error && (
         <p role="status" className="text-sm">
-          Event dibuat dan sudah tampil di daftar.
+          {notice}
         </p>
       )}
-      <Button type="submit" size="lg" disabled={create.isPending}>
-        {create.isPending ? "Menyimpan..." : "Simpan event"}
-      </Button>
+      <div className="grid gap-2">
+        <Button type="submit" size="lg" disabled={save.isPending}>
+          {save.isPending ? "Menyimpan..." : editing ? "Simpan perubahan" : "Simpan event"}
+        </Button>
+        {editing && (
+          <Button type="button" variant="ghost" onClick={() => onDone("")}>
+            Batal
+          </Button>
+        )}
+      </div>
     </form>
   )
 }

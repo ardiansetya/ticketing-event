@@ -58,9 +58,9 @@ func (s *OrderService) Create(ctx context.Context, userID, key string, req dto.C
 	}
 	seed := func(ctx context.Context) (int, error) {
 		fresh, err := s.events.Fetch(ctx, ev.ID)
-		return fresh.Remaining, err
+		return fresh.Quota - fresh.Remaining, err // seats already sold
 	}
-	if err := s.stock.Reserve(ctx, ev.ID, req.Qty, seed); err != nil {
+	if err := s.stock.Reserve(ctx, ev.ID, req.Qty, ev.Quota, seed); err != nil {
 		if errors.Is(err, repository.ErrStockNotEnough) {
 			return "", ErrStockNotEnough
 		}
