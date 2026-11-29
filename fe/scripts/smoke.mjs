@@ -36,37 +36,47 @@ const before = ev.remaining
 async function order(qty, key = crypto.randomUUID()) {
   return call("/orders", { method: "POST", token, headers: { "Idempotency-Key": key }, body: JSON.stringify({ event_id: ev.id, qty }) })
 }
-const remaining = async () => (await call(`/events/${ev.id}`)).body.remaining
+// The listed quota is updated asynchronously (event service consumes order.*), so poll for it.
+async function remainingIs(want) {
+  let got
+  for (let i = 0; i < 50; i++) {
+    got = (await call(`/events/${ev.id}`)).body.remaining
+    if (got === want) return
+    await sleep(200)
+  }
+  assert.equal(got, want, "event remaining")
+}
 
 // idempotency: same key 3x -> one order, stock taken once
 const key = crypto.randomUUID()
 const [a, b, c] = [await order(2, key), await order(2, key), await order(2, key)]
 assert.equal(a.status, 202)
 assert.equal(new Set([a.body.order_id, b.body.order_id, c.body.order_id]).size, 1)
-assert.equal(await remaining(), before - 2)
+await remainingIs(before - 2)
 assert.equal((await call("/orders", { method: "POST", token, body: "{}" })).body.error.code, "IDEMPOTENCY_KEY_REQUIRED")
 assert.equal((await order(5)).status, 400)
 
-// happy path over SSE
+// happy path over SSE (the mock starts at PENDING; the Go backend reserves synchronously)
 const paidStream = statuses(a.body.order_id, token, ["PAID"])
 await sleep(1200)
 assert.equal((await call("/payments", { method: "POST", token, body: JSON.stringify({ order_id: a.body.order_id }) })).status, 202)
-assert.deepEqual(await paidStream, ["PENDING", "RESERVED", "PAID"])
+const seen = await paidStream
+assert.ok(seen.includes("RESERVED") && seen.at(-1) === "PAID", `stream saw ${seen}`)
 const paid = (await call(`/orders/${a.body.order_id}`, { token })).body
 assert.equal(paid.status, "PAID")
-assert.equal(await remaining(), before - 2)
+await remainingIs(before - 2)
 
 // payment failure releases stock
 const f = await order(1)
 await sleep(1200)
 await call("/payments?fail=true", { method: "POST", token, body: JSON.stringify({ order_id: f.body.order_id }) })
 assert.ok((await statuses(f.body.order_id, token, ["FAILED"])).includes("FAILED"))
-assert.equal(await remaining(), before - 2)
+await remainingIs(before - 2)
 
-// expiry releases stock (needs MOCK_ORDER_TTL_SECONDS small)
+// expiry releases stock (needs a short TTL: ORDER_TTL=30s on the backend, MOCK_ORDER_TTL_SECONDS on the mock)
 const x = await order(1)
-const expired = await Promise.race([statuses(x.body.order_id, token, ["EXPIRED"]), sleep(40_000).then(() => ["timeout"])])
+const expired = await Promise.race([statuses(x.body.order_id, token, ["EXPIRED"]), sleep(45_000).then(() => ["timeout"])])
 assert.ok(expired.includes("EXPIRED"), `expected EXPIRED, got ${expired}`)
-assert.equal(await remaining(), before - 2)
+await remainingIs(before - 2)
 
 console.log("smoke ok: idempotency, SSE PAID, fail -> FAILED + stock back, expiry -> EXPIRED + stock back")

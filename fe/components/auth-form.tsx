@@ -98,7 +98,7 @@ export function AuthForm({ mode }: { mode: "login" | "register" }) {
           </Button>
           {isLogin && process.env.NODE_ENV === "development" && (
             <p className="text-sm text-muted-foreground">
-              Akun mock: <span className="font-mono">pembeli@tiketku.test</span> atau{" "}
+              Akun dev: <span className="font-mono">pembeli@tiketku.test</span> atau{" "}
               <span className="font-mono">organizer@tiketku.test</span>, password <span className="font-mono">password123</span>.
             </p>
           )}
@@ -110,6 +110,7 @@ export function AuthForm({ mode }: { mode: "login" | "register" }) {
           src={`https://picsum.photos/seed/tiketku-${mode}-crowd/1200/1400`}
           alt="Penonton di depan panggung konser"
           fill
+          priority
           sizes="50vw"
           className="object-cover"
         />

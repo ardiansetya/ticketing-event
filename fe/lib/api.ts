@@ -13,7 +13,7 @@ import {
   type Role,
 } from "./types"
 
-export const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "/api"
+export const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8080/api"
 
 export class ApiError extends Error {
   constructor(public status: number, public code: string, message: string) {

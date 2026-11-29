@@ -25,7 +25,9 @@ export default function OrganizerDashboard() {
     queries: mine.map((e) => ({
       queryKey: ["stats", e.id],
       queryFn: () => api.stats(e.id),
-      refetchInterval: STATS_POLL_MS,
+      retry: false,
+      // stop polling once the endpoint errors (e.g. 501 until the analytics service exists)
+      refetchInterval: (q: { state: { status: string } }) => (q.state.status === "error" ? false : STATS_POLL_MS),
     })),
   })
 
